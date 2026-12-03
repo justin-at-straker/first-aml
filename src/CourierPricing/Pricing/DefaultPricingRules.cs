@@ -44,6 +44,7 @@ public static class DefaultPricingRules
 
     public static IReadOnlyList<IOrderPricingModifier> CreateOrderModifiers() =>
     [
+        new ParcelDiscountModifier(),
         new SpeedyShippingModifier()
     ];
 }

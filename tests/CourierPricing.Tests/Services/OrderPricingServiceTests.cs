@@ -113,16 +113,15 @@ public sealed class OrderPricingServiceTests
             new Parcel(3, 4, 5),
             new Parcel(9, 9, 9),
             new Parcel(15, 20, 25),
-            new Parcel(49, 10, 10),
-            new Parcel(10, 10, 10)
+            new Parcel(49, 10, 10)
         ]);
 
         var quote = _service.CalculateOrderCost(order);
 
-        Assert.Equal(5, quote.Items.Count);
+        Assert.Equal(4, quote.Items.Count);
         Assert.Equal(2, quote.Items.Count(i => i.Type == OrderItemType.SmallParcel && i.Cost == 3m));
-        Assert.Equal(3, quote.Items.Count(i => i.Type == OrderItemType.MediumParcel && i.Cost == 8m));
-        Assert.Equal(30m, quote.TotalCost);
+        Assert.Equal(2, quote.Items.Count(i => i.Type == OrderItemType.MediumParcel && i.Cost == 8m));
+        Assert.Equal(22m, quote.TotalCost);
     }
 
     [Fact]
@@ -491,5 +490,289 @@ public sealed class OrderPricingServiceTests
             ],
             quote.Items);
         Assert.Equal(116m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_ThreeSmallParcels_AppliesNoDiscount()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5),
+            new Parcel(5, 5, 5),
+            new Parcel(5, 5, 5)
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(3, quote.Items.Count);
+        Assert.Equal(9m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FourSmallParcelsWithDifferentWeights_AppliesSmallParcelManiaOnCheapest()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5, weightKg: 1m), // $3
+            new Parcel(5, 5, 5, weightKg: 2m), // $5
+            new Parcel(5, 5, 5, weightKg: 3m), // $7
+            new Parcel(5, 5, 5, weightKg: 4m)  // $9
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(
+            [
+                new OrderItem(OrderItemType.SmallParcel, 3m),
+                new OrderItem(OrderItemType.SmallParcel, 5m),
+                new OrderItem(OrderItemType.SmallParcel, 7m),
+                new OrderItem(OrderItemType.SmallParcel, 9m),
+                new OrderItem(OrderItemType.SmallParcelManiaDiscount, -3m)
+            ],
+            quote.Items);
+        Assert.Equal(21m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_EightSmallParcels_GroupsMostExpensiveTogetherToMaximizeSavings()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5, weightKg: 1m), // $3
+            new Parcel(5, 5, 5, weightKg: 1m), // $3
+            new Parcel(5, 5, 5, weightKg: 1m), // $3
+            new Parcel(5, 5, 5, weightKg: 1m), // $3
+            new Parcel(5, 5, 5, weightKg: 3m), // $7
+            new Parcel(5, 5, 5, weightKg: 3m), // $7
+            new Parcel(5, 5, 5, weightKg: 3m), // $7
+            new Parcel(5, 5, 5, weightKg: 3m)  // $7
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discounts = quote.Items.Where(i => i.Type == OrderItemType.SmallParcelManiaDiscount).ToList();
+        Assert.Equal(2, discounts.Count);
+        Assert.Equal([-3m, -7m], discounts.Select(d => d.Cost).OrderByDescending(c => c));
+        Assert.Equal(30m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_SixMediumParcelsExample_Saves8And10WhilePreservingIndividualParcelCosts()
+    {
+        // Step 5 example: 3 x $8 (<=3kg) and 3 x $10 (4kg) medium parcels
+        var order = new Order([
+            new Parcel(20, 20, 20, weightKg: 3m),
+            new Parcel(20, 20, 20, weightKg: 4m),
+            new Parcel(20, 20, 20, weightKg: 3m),
+            new Parcel(20, 20, 20, weightKg: 4m),
+            new Parcel(20, 20, 20, weightKg: 3m),
+            new Parcel(20, 20, 20, weightKg: 4m)
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var parcelItems = quote.Items.Where(i => i.Type == OrderItemType.MediumParcel).ToList();
+        Assert.Equal(6, parcelItems.Count);
+        Assert.Equal(3, parcelItems.Count(i => i.Cost == 8m));
+        Assert.Equal(3, parcelItems.Count(i => i.Cost == 10m));
+
+        var discountItems = quote.Items.Where(i => i.Type == OrderItemType.MediumParcelManiaDiscount).ToList();
+        Assert.Equal(
+            [
+                new OrderItem(OrderItemType.MediumParcelManiaDiscount, -8m),
+                new OrderItem(OrderItemType.MediumParcelManiaDiscount, -10m)
+            ],
+            discountItems);
+        Assert.Equal(36m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FiveMixedParcels_AppliesMixedParcelManiaOnCheapest()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5, weightKg: 1m),      // Small $3
+            new Parcel(20, 20, 20, weightKg: 3m),   // Medium $8
+            new Parcel(60, 60, 60, weightKg: 6m),   // Large $15
+            new Parcel(100, 20, 20, weightKg: 10m), // XL $25
+            new Parcel(100, 50, 50, weightKg: 50m)  // Heavy $50
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discount = Assert.Single(quote.Items, i => i.Type == OrderItemType.MixedParcelManiaDiscount);
+        Assert.Equal(-3m, discount.Cost);
+        Assert.Equal(98m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_TwoSmallAndThreeMedium_SelectsMediumManiaOverMixedMania()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5),
+            new Parcel(5, 5, 5),
+            new Parcel(20, 20, 20),
+            new Parcel(20, 20, 20),
+            new Parcel(20, 20, 20)
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discount = Assert.Single(quote.Items, i => i.Cost < 0m);
+        Assert.Equal(OrderItemType.MediumParcelManiaDiscount, discount.Type);
+        Assert.Equal(-8m, discount.Cost);
+        Assert.Equal(22m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FourLargeAndThreeMediumWithOneOverweight_SelectsMixedManiaSaving12OverMediumManiaSaving8()
+    {
+        var order = new Order([
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15
+            new Parcel(20, 20, 20, weightKg: 5m), // Medium $12
+            new Parcel(20, 20, 20, weightKg: 3m), // Medium $8
+            new Parcel(20, 20, 20, weightKg: 3m)  // Medium $8
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discount = Assert.Single(quote.Items, i => i.Cost < 0m);
+        Assert.Equal(OrderItemType.MixedParcelManiaDiscount, discount.Type);
+        Assert.Equal(-12m, discount.Cost);
+        Assert.Equal(76m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FourHeavyAndFourMedium_SplitsMostExpensiveMediumIntoMixedToSave18InsteadOf16()
+    {
+        var order = new Order([
+            new Parcel(100, 50, 50, weightKg: 50m), // Heavy $50
+            new Parcel(100, 50, 50, weightKg: 50m), // Heavy $50
+            new Parcel(100, 50, 50, weightKg: 50m), // Heavy $50
+            new Parcel(100, 50, 50, weightKg: 50m), // Heavy $50
+            new Parcel(20, 20, 20, weightKg: 4m),   // Medium $10
+            new Parcel(20, 20, 20, weightKg: 3m),   // Medium $8
+            new Parcel(20, 20, 20, weightKg: 3m),   // Medium $8
+            new Parcel(20, 20, 20, weightKg: 3m)    // Medium $8
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discounts = quote.Items.Where(i => i.Cost < 0m).ToList();
+        Assert.Equal(2, discounts.Count);
+        Assert.Contains(new OrderItem(OrderItemType.MixedParcelManiaDiscount, -10m), discounts);
+        Assert.Contains(new OrderItem(OrderItemType.MediumParcelManiaDiscount, -8m), discounts);
+        Assert.Equal(216m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_EightLargeAndFiveMedium_FindsGloballyOptimal35DollarSavings()
+    {
+        // Optimal: Mixed (5 Large -> -$15) + Mixed (3 Large + 2x$12 Medium -> -$12) + Medium ($10,$8,$8 -> -$8) = -$35
+        // Naive Medium-first would only save $10 + $15 + $8 = $33.
+        var order = new Order([
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15 x8
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(20, 20, 20, weightKg: 5m), // Medium $12
+            new Parcel(20, 20, 20, weightKg: 5m), // Medium $12
+            new Parcel(20, 20, 20, weightKg: 4m), // Medium $10
+            new Parcel(20, 20, 20, weightKg: 3m), // Medium $8
+            new Parcel(20, 20, 20, weightKg: 3m)  // Medium $8
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var totalSavings = quote.Items.Where(i => i.Cost < 0m).Sum(i => -i.Cost);
+        Assert.Equal(35m, totalSavings);
+        Assert.Equal(135m, quote.TotalCost); // 8*15 + 12+12+10+8+8 = 170; 170 - 35 = 135
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FourSmallAndTwoLarge_SelectsMixedManiaSkippingCheapestSmall()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5, weightKg: 4m),    // Small $9
+            new Parcel(5, 5, 5, weightKg: 4m),    // Small $9
+            new Parcel(5, 5, 5, weightKg: 4m),    // Small $9
+            new Parcel(5, 5, 5, weightKg: 1m),    // Small $3
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15
+            new Parcel(60, 60, 60, weightKg: 6m)  // Large $15
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discount = Assert.Single(quote.Items, i => i.Cost < 0m);
+        Assert.Equal(OrderItemType.MixedParcelManiaDiscount, discount.Type);
+        Assert.Equal(-9m, discount.Cost);
+        Assert.Equal(51m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_FourLargeThreeMediumOneSmall_CombinesMediumAndMixedManiaFor15Savings()
+    {
+        var order = new Order([
+            new Parcel(60, 60, 60, weightKg: 6m), // Large $15 x4
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(60, 60, 60, weightKg: 6m),
+            new Parcel(20, 20, 20, weightKg: 5m), // Medium $12 x3
+            new Parcel(20, 20, 20, weightKg: 5m),
+            new Parcel(20, 20, 20, weightKg: 5m),
+            new Parcel(5, 5, 5, weightKg: 1m)     // Small $3
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var discounts = quote.Items.Where(i => i.Cost < 0m).ToList();
+        Assert.Equal(2, discounts.Count);
+        Assert.Contains(new OrderItem(OrderItemType.MediumParcelManiaDiscount, -12m), discounts);
+        Assert.Contains(new OrderItem(OrderItemType.MixedParcelManiaDiscount, -3m), discounts);
+        Assert.Equal(84m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_SmallSizedHeavyParcel_DoesNotCountTowardSmallParcelMania()
+    {
+        var order = new Order([
+            new Parcel(5, 5, 5, weightKg: 1m),  // Small $3
+            new Parcel(5, 5, 5, weightKg: 1m),  // Small $3
+            new Parcel(5, 5, 5, weightKg: 1m),  // Small $3
+            new Parcel(5, 5, 5, weightKg: 25m)  // Heavy $50 (cheaper than Small $51)
+        ]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.DoesNotContain(quote.Items, i => i.Cost < 0m);
+        Assert.Equal(59m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_DiscountsWithSpeedyShipping_AppliesSpeedyShippingAfterDiscounts()
+    {
+        // Step 5 example: 3 x $8 + 3 x $10 = $54 subtotal, -$18 discounts = $36, Speedy Shipping = +$36, Total = $72
+        var order = new Order(
+            [
+                new Parcel(20, 20, 20, weightKg: 3m),
+                new Parcel(20, 20, 20, weightKg: 3m),
+                new Parcel(20, 20, 20, weightKg: 3m),
+                new Parcel(20, 20, 20, weightKg: 4m),
+                new Parcel(20, 20, 20, weightKg: 4m),
+                new Parcel(20, 20, 20, weightKg: 4m)
+            ],
+            isSpeedyShipping: true);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(3, quote.Items.Count(i => i.Type == OrderItemType.MediumParcel && i.Cost == 8m));
+        Assert.Equal(3, quote.Items.Count(i => i.Type == OrderItemType.MediumParcel && i.Cost == 10m));
+        Assert.Contains(new OrderItem(OrderItemType.MediumParcelManiaDiscount, -8m), quote.Items);
+        Assert.Contains(new OrderItem(OrderItemType.MediumParcelManiaDiscount, -10m), quote.Items);
+        Assert.Contains(new OrderItem(OrderItemType.SpeedyShipping, 36m), quote.Items);
+        Assert.Equal(72m, quote.TotalCost);
     }
 }
