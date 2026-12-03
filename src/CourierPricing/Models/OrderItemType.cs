@@ -6,5 +6,6 @@ public enum OrderItemType
     MediumParcel,
     LargeParcel,
     XLParcel,
+    HeavyParcel,
     SpeedyShipping
 }

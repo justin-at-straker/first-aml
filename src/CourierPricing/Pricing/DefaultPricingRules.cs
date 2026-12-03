@@ -6,6 +6,7 @@ namespace CourierPricing.Pricing;
 public static class DefaultPricingRules
 {
     private const decimal StandardOverweightChargePerKg = 2m;
+    private const decimal HeavyOverweightChargePerKg = 1m;
 
     public static IReadOnlyList<IParcelPricingRule> Create() =>
     [
@@ -32,7 +33,13 @@ public static class DefaultPricingRules
             maxDimensionExclusiveCm: null,
             fixedCost: 25m,
             weightLimitKg: 10m,
-            overweightChargePerKg: StandardOverweightChargePerKg)
+            overweightChargePerKg: StandardOverweightChargePerKg),
+        new SizeParcelPricingRule(
+            OrderItemType.HeavyParcel,
+            maxDimensionExclusiveCm: null,
+            fixedCost: 50m,
+            weightLimitKg: 50m,
+            overweightChargePerKg: HeavyOverweightChargePerKg)
     ];
 
     public static IReadOnlyList<IOrderPricingModifier> CreateOrderModifiers() =>

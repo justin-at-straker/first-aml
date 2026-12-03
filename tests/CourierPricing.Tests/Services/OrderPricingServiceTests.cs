@@ -427,4 +427,69 @@ public sealed class OrderPricingServiceTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new Parcel(5, 5, 5, weightKg: -0.1m));
     }
+
+    [Theory]
+    [InlineData(5, 5, 5, 24, OrderItemType.SmallParcel, 49)]
+    [InlineData(5, 5, 5, 24.5, OrderItemType.HeavyParcel, 50)]
+    [InlineData(5, 5, 5, 25, OrderItemType.HeavyParcel, 50)]
+    [InlineData(20, 20, 20, 23, OrderItemType.MediumParcel, 48)]
+    [InlineData(20, 20, 20, 25, OrderItemType.HeavyParcel, 50)]
+    [InlineData(60, 60, 60, 23, OrderItemType.LargeParcel, 49)]
+    [InlineData(60, 60, 60, 24, OrderItemType.HeavyParcel, 50)]
+    [InlineData(100, 20, 20, 22, OrderItemType.XLParcel, 49)]
+    [InlineData(100, 20, 20, 23, OrderItemType.HeavyParcel, 50)]
+    public void CalculateOrderCost_HeavyParcelCrossover_AlwaysSelectsCheapestOption(
+        decimal length, decimal width, decimal height, decimal weightKg, OrderItemType expectedType, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(length, width, height, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(expectedType, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Theory]
+    [InlineData(25, 50)]
+    [InlineData(50, 50)]
+    [InlineData(50.1, 51)]
+    [InlineData(51, 51)]
+    [InlineData(55, 55)]
+    [InlineData(100, 100)]
+    public void CalculateOrderCost_HeavyParcelWeightPricing_Charges50UpTo50KgAnd1PerKgOver(
+        decimal weightKg, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(100, 50, 50, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.HeavyParcel, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_HeavyParcelWithSpeedyShipping_DoublesTotalAndPreservesIndividualCosts()
+    {
+        var order = new Order(
+            [
+                new Parcel(100, 50, 50, weightKg: 55m),
+                new Parcel(5, 5, 5, weightKg: 1m)
+            ],
+            isSpeedyShipping: true);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(
+            [
+                new OrderItem(OrderItemType.HeavyParcel, 55m),
+                new OrderItem(OrderItemType.SmallParcel, 3m),
+                new OrderItem(OrderItemType.SpeedyShipping, 58m)
+            ],
+            quote.Items);
+        Assert.Equal(116m, quote.TotalCost);
+    }
 }
