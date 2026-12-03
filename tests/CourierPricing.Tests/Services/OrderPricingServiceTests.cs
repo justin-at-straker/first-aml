@@ -218,4 +218,86 @@ public sealed class OrderPricingServiceTests
     {
         Assert.Throws<ArgumentException>(() => new OrderPricingService([]));
     }
+
+    [Fact]
+    public void Constructor_NullModifiers_ThrowsArgumentNullException()
+    {
+        Assert.Throws<ArgumentNullException>(() => new OrderPricingService(DefaultPricingRules.Create(), null!));
+    }
+
+    [Fact]
+    public void Constructor_ContainsNullModifier_ThrowsArgumentException()
+    {
+        Assert.Throws<ArgumentException>(() => new OrderPricingService(DefaultPricingRules.Create(), [null!]));
+    }
+
+    [Theory]
+    [InlineData(5, 5, 5, OrderItemType.SmallParcel, 3)]
+    [InlineData(20, 20, 20, OrderItemType.MediumParcel, 8)]
+    [InlineData(60, 60, 60, OrderItemType.LargeParcel, 15)]
+    [InlineData(100, 10, 10, OrderItemType.XLParcel, 25)]
+    public void CalculateOrderCost_SingleParcelWithSpeedyShipping_DoublesOrderCostAndKeepsParcelCostUnchanged(
+        decimal length, decimal width, decimal height, OrderItemType expectedType, decimal expectedParcelCost)
+    {
+        var order = new Order([new Parcel(length, width, height)], isSpeedyShipping: true);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(
+            [
+                new OrderItem(expectedType, expectedParcelCost),
+                new OrderItem(OrderItemType.SpeedyShipping, expectedParcelCost)
+            ],
+            quote.Items);
+        Assert.Equal(expectedParcelCost * 2, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_MultipleParcelsWithSpeedyShipping_AddsSeparateSpeedyItemAndDoublesTotal()
+    {
+        Parcel[] parcels =
+        [
+            new(5, 5, 5),
+            new(10, 20, 30),
+            new(50, 40, 20),
+            new(100, 10, 10)
+        ];
+        var standardQuote = _service.CalculateOrderCost(new Order(parcels, isSpeedyShipping: false));
+        var speedyQuote = _service.CalculateOrderCost(new Order(parcels, isSpeedyShipping: true));
+
+        Assert.Equal(
+            [
+                new OrderItem(OrderItemType.SmallParcel, 3m),
+                new OrderItem(OrderItemType.MediumParcel, 8m),
+                new OrderItem(OrderItemType.LargeParcel, 15m),
+                new OrderItem(OrderItemType.XLParcel, 25m),
+                new OrderItem(OrderItemType.SpeedyShipping, 51m)
+            ],
+            speedyQuote.Items);
+        Assert.Equal(standardQuote.Items, speedyQuote.Items.Where(i => i.Type != OrderItemType.SpeedyShipping));
+        Assert.Equal(102m, speedyQuote.TotalCost);
+        Assert.Equal(standardQuote.TotalCost * 2, speedyQuote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_StandardShippingExplicitlyFalse_DoesNotIncludeSpeedyShippingItem()
+    {
+        var order = new Order([new Parcel(5, 5, 5)], isSpeedyShipping: false);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.DoesNotContain(quote.Items, item => item.Type == OrderItemType.SpeedyShipping);
+        Assert.Equal(3m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_EmptyOrderWithSpeedyShipping_ReturnsNoItemsAndZeroTotal()
+    {
+        var order = new Order([], isSpeedyShipping: true);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Empty(quote.Items);
+        Assert.Equal(0m, quote.TotalCost);
+    }
 }

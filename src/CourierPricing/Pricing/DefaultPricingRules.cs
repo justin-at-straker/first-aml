@@ -12,4 +12,9 @@ public static class DefaultPricingRules
         new SizeParcelPricingRule(OrderItemType.LargeParcel, maxDimensionExclusiveCm: 100m, fixedCost: 15m),
         new SizeParcelPricingRule(OrderItemType.XLParcel, maxDimensionExclusiveCm: null, fixedCost: 25m)
     ];
+
+    public static IReadOnlyList<IOrderPricingModifier> CreateOrderModifiers() =>
+    [
+        new SpeedyShippingModifier()
+    ];
 }

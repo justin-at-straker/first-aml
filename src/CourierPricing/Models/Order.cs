@@ -3,8 +3,9 @@ namespace CourierPricing.Models;
 public sealed record Order
 {
     public IReadOnlyList<Parcel> Parcels { get; }
+    public bool IsSpeedyShipping { get; }
 
-    public Order(IEnumerable<Parcel> parcels)
+    public Order(IEnumerable<Parcel> parcels, bool isSpeedyShipping = false)
     {
         ArgumentNullException.ThrowIfNull(parcels);
 
@@ -13,5 +14,6 @@ public sealed record Order
             throw new ArgumentException("Order cannot contain null parcels.", nameof(parcels));
 
         Parcels = parcelList.AsReadOnly();
+        IsSpeedyShipping = isSpeedyShipping;
     }
 }
