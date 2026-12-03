@@ -50,4 +50,38 @@ public sealed class SizeParcelPricingRuleTests
         Assert.Throws<ArgumentOutOfRangeException>(
             () => new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: -1m));
     }
+
+    [Fact]
+    public void Constructor_NegativeWeightLimit_ThrowsArgumentOutOfRangeException()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: 3m, weightLimitKg: -1m, overweightChargePerKg: 2m));
+    }
+
+    [Fact]
+    public void Constructor_NegativeOverweightCharge_ThrowsArgumentOutOfRangeException()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: 3m, weightLimitKg: 1m, overweightChargePerKg: -2m));
+    }
+
+    [Fact]
+    public void TryCalculate_ParcelWithinWeightLimit_AppliesNoOverweightCharge()
+    {
+        var rule = new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: 3m, weightLimitKg: 1m, overweightChargePerKg: 2m);
+
+        var result = rule.TryCalculate(new Parcel(5m, 5m, 5m, weightKg: 1m));
+
+        Assert.Equal(new OrderItem(OrderItemType.SmallParcel, 3m), result);
+    }
+
+    [Fact]
+    public void TryCalculate_ParcelWithFractionalOverweight_RoundsUpToWholeKg()
+    {
+        var rule = new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: 3m, weightLimitKg: 1m, overweightChargePerKg: 2m);
+
+        var result = rule.TryCalculate(new Parcel(5m, 5m, 5m, weightKg: 1.25m));
+
+        Assert.Equal(new OrderItem(OrderItemType.SmallParcel, 5m), result);
+    }
 }

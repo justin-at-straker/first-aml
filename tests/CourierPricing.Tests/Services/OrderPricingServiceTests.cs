@@ -300,4 +300,131 @@ public sealed class OrderPricingServiceTests
         Assert.Empty(quote.Items);
         Assert.Equal(0m, quote.TotalCost);
     }
+
+    [Theory]
+    [InlineData(0.5, 3)]
+    [InlineData(1, 3)]
+    [InlineData(1.01, 5)]
+    [InlineData(1.5, 5)]
+    [InlineData(2, 5)]
+    [InlineData(2.01, 7)]
+    [InlineData(3, 7)]
+    [InlineData(5, 11)]
+    public void CalculateOrderCost_SmallParcelWithWeight_AppliesOverweightChargeOver1Kg(
+        decimal weightKg, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(5, 5, 5, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.SmallParcel, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Theory]
+    [InlineData(1, 8)]
+    [InlineData(3, 8)]
+    [InlineData(3.1, 10)]
+    [InlineData(4, 10)]
+    [InlineData(5, 12)]
+    public void CalculateOrderCost_MediumParcelWithWeight_AppliesOverweightChargeOver3Kg(
+        decimal weightKg, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(20, 20, 20, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.MediumParcel, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Theory]
+    [InlineData(6, 15)]
+    [InlineData(6.5, 17)]
+    [InlineData(7, 17)]
+    [InlineData(9, 21)]
+    public void CalculateOrderCost_LargeParcelWithWeight_AppliesOverweightChargeOver6Kg(
+        decimal weightKg, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(60, 60, 60, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.LargeParcel, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Theory]
+    [InlineData(10, 25)]
+    [InlineData(10.1, 27)]
+    [InlineData(11, 27)]
+    [InlineData(15, 35)]
+    public void CalculateOrderCost_XLParcelWithWeight_AppliesOverweightChargeOver10Kg(
+        decimal weightKg, decimal expectedCost)
+    {
+        var order = new Order([new Parcel(100, 20, 20, weightKg)]);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.XLParcel, item.Type);
+        Assert.Equal(expectedCost, item.Cost);
+        Assert.Equal(expectedCost, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_OverweightParcelsWithSpeedyShipping_DoublesTotalIncludingOverweightCharges()
+    {
+        var order = new Order(
+            [
+                new Parcel(5, 5, 5, weightKg: 3m),
+                new Parcel(20, 20, 20, weightKg: 5m),
+                new Parcel(60, 60, 60, weightKg: 6m),
+                new Parcel(100, 10, 10, weightKg: 12m)
+            ],
+            isSpeedyShipping: true);
+
+        var quote = _service.CalculateOrderCost(order);
+
+        Assert.Equal(
+            [
+                new OrderItem(OrderItemType.SmallParcel, 7m),
+                new OrderItem(OrderItemType.MediumParcel, 12m),
+                new OrderItem(OrderItemType.LargeParcel, 15m),
+                new OrderItem(OrderItemType.XLParcel, 29m),
+                new OrderItem(OrderItemType.SpeedyShipping, 63m)
+            ],
+            quote.Items);
+        Assert.Equal(126m, quote.TotalCost);
+    }
+
+    [Fact]
+    public void CalculateOrderCost_WhenLargerTierIsCheaperDueToWeight_SelectsCheapestOption()
+    {
+        IParcelPricingRule[] rules =
+        [
+            new SizeParcelPricingRule(OrderItemType.SmallParcel, maxDimensionExclusiveCm: 10m, fixedCost: 3m, weightLimitKg: 1m, overweightChargePerKg: 5m),
+            new SizeParcelPricingRule(OrderItemType.MediumParcel, maxDimensionExclusiveCm: 50m, fixedCost: 8m, weightLimitKg: 3m, overweightChargePerKg: 2m)
+        ];
+        var service = new OrderPricingService(rules);
+        var order = new Order([new Parcel(5, 5, 5, weightKg: 3m)]);
+
+        var quote = service.CalculateOrderCost(order);
+
+        var item = Assert.Single(quote.Items);
+        Assert.Equal(OrderItemType.MediumParcel, item.Type);
+        Assert.Equal(8m, item.Cost);
+    }
+
+    [Fact]
+    public void Parcel_NegativeWeight_ThrowsArgumentOutOfRangeException()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Parcel(5, 5, 5, weightKg: -0.1m));
+    }
 }
