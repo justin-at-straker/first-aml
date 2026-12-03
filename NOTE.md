@@ -1,4 +1,4 @@
-# CourierPricing — Notes, Assumptions & Design Considerations
+# CourierPricing — Notes, Assumptions & Self-Critique
 
 ## Assumptions Made
 
@@ -25,26 +25,34 @@
 
 ---
 
-## Design Patterns Used & Suggested Improvements
+## Self-Critique & What I'd Do Better
 
-### Currently Used
-- **Strategy Pattern** (`IParcelPricingRule` / `SizeParcelPricingRule`): Encapsulates parcel pricing tiers so adding `HeavyParcel` required no changes to `OrderPricingService`.
-- **Modifier Pipeline** (`IOrderPricingModifier` -> `ParcelDiscountModifier` -> `SpeedyShippingModifier`): Separates per-parcel pricing from order-level adjustments while keeping individual parcel items immutable.
-- **Dependency Injection**: `OrderPricingService` accepts `IEnumerable<IParcelPricingRule>` and `IEnumerable<IOrderPricingModifier>`, enabling custom rule sets and isolated unit testing.
+1. **`SizeParcelPricingRule` outgrew its name and single responsibility**
+   - It began in Step 1 as a pure dimension-threshold rule, then absorbed weight-limit and `Math.Ceiling` overweight logic in Step 3, and was reused in Step 4 for `HeavyParcel` (which has no dimension cap at all). Naming it `ParcelTariffRule` (or splitting eligibility specifications from surcharge calculation) would better reflect its actual role.
+2. **Implicit ordering dependency in the modifier pipeline**
+   - Correctness depends on `ParcelDiscountModifier` being registered before `SpeedyShippingModifier` in `DefaultPricingRules.CreateOrderModifiers()`. Nothing in the type system stops a caller passing custom modifiers in the wrong order and silently calculating speedy shipping *before* discounts.
+3. **Hardcoded promotion structure inside `ParcelDiscountModifier`**
+   - The dynamic programming solver is provably optimal for the three specified mania promotions (verified against an exact bitmask brute-force solver in `ParcelDiscountModifierTests`), but `Small`, `Medium`, `Other` and group sizes `4`, `3`, `5` are baked directly into `PoolState`. Adding a fourth bundle promotion (e.g. "every 3rd Large parcel free") would require modifying solver internals rather than registering a new declarative rule. For very large orders (hundreds of parcels), the 3D pool state space would also merit tighter state-pruning or benchmarking.
+4. **Primitive obsession & hardcoded rounding policy**
+   - Dimensions (cm), weights (kg), and currency ($) all use raw `decimal`, making unit mix-ups possible at call sites. Similarly, `Math.Ceiling` for overweight rounding is hardcoded inside `SizeParcelPricingRule` rather than injected as a configurable rounding policy.
+5. **No parcel-to-discount traceability in `OrderQuote`**
+   - Each discount `OrderItem` reports its `Type` and negative `Cost`, which satisfies the spec, but doesn't indicate *which* parcels formed each discount group — information a billing or receipt UI consumer would likely want.
+6. **Missing `.editorconfig` and `.gitattributes`**
+   - Setting these up in the initial scaffold would have prevented mixed LF/CRLF line-ending warnings during git commits and enforced consistent code style across editors and platforms.
 
-### Suggested Patterns for Future Extensibility & Maintainability
-1. **Phased Pipeline / Explicit Pricing Stages**
-   - *Why*: Currently `ParcelDiscountModifier` must be registered before `SpeedyShippingModifier` in `DefaultPricingRules.CreateOrderModifiers()`. Passing modifiers in the wrong order would silently apply speedy shipping before discounts.
-   - *Approach*: Split modifiers by explicit phase (`ParcelPricing` -> `Discounts` -> `ShippingSurcharges`, via distinct interfaces or a `PricingStage` property) so ordering invariants are enforced by construction.
-2. **Value Objects (`Money`, `Dimensions`, `Weight`) + Rounding Strategy (`IOverweightRoundingStrategy`)**
-   - *Why*: Using raw `decimal` for cm, kg, and dollars makes unit mix-ups possible and hardcodes `Math.Ceiling` inside `SizeParcelPricingRule`.
-   - *Approach*: Introduce strongly typed value objects for units/currency and extract an injectable `IOverweightRoundingStrategy` (e.g. ceiling per kg vs exact proportional) to support different billing contracts or regions.
-3. **Specification Pattern (`IParcelSpecification`) + Options/Catalog Configuration**
-   - *Why*: Dimension/weight thresholds and prices are currently hardcoded in `DefaultPricingRules`, and `SizeParcelPricingRule` combines eligibility and weight-surcharge logic.
-   - *Approach*: Compose eligibility predicates with specifications (e.g. `MaxDimensionSpec`, `VolumetricWeightSpec`, `FragileSpec`) and load rates from an immutable configuration/options model (`PricingCatalog`) so tariff updates don't require code changes.
-4. **Declarative Discount Definitions + Strategy for Optimization (`IDiscountOptimizer`)**
-   - *Why*: `ParcelDiscountModifier` currently hardcodes the three bundle sizes (`4`, `3`, `5`) and three buckets (`Small`, `Medium`, `Other`) inside its dynamic programming state.
-   - *Approach*: Model promotions as data (e.g. `BundleDiscountDefinition(DiscountType, EligibleParcelTypes, GroupSize)`) evaluated by an `IDiscountOptimizer` strategy so new promotions (e.g. Large parcel mania, percentage coupons, seasonal promos) can be added without modifying solver internals.
-5. **Builder Pattern (`OrderPricingServiceBuilder`)**
-   - *Why*: As parcel rules, rounding policies, discount definitions, and modifiers grow, constructor overloads on `OrderPricingService` will become harder to use and maintain.
-   - *Approach*: Expose a fluent builder (e.g. `OrderPricingService.CreateBuilder().WithDefaultTiers().WithOverweightRounding(...).WithDiscounts(...).Build()`) alongside the zero-config `new OrderPricingService()` default.
+---
+
+## Next Steps & Design Patterns for Extensibility
+
+The current implementation uses the **Strategy Pattern** (`IParcelPricingRule`), a **Modifier Pipeline** (`IOrderPricingModifier`), and **Dependency Injection** (`OrderPricingService`). As next steps to evolve this into a production pricing library, I would:
+
+1. **Enforce pricing stages in the type system (Phased Pipeline)**
+   - Replace the single untyped `IOrderPricingModifier` list with explicit stages (`ParcelPricing` -> `Discounts` -> `ShippingSurcharges`, via separate interfaces or a `PricingStage` property) so discounts are guaranteed to run before shipping multipliers.
+2. **Introduce Value Objects & an `IOverweightRoundingStrategy`**
+   - Wrap units and money in strongly typed value objects (`Money`, `Dimensions`, `Weight`) and inject the overweight rounding strategy (ceiling per kg vs exact proportional) to support different regional or contractual billing rules.
+3. **Move tariff schedules to data-driven configuration (Specification + Options Pattern)**
+   - Extract composable `IParcelSpecification` predicates (e.g. max dimension, volumetric weight, fragile/hazardous flags) and load tier thresholds/prices from an immutable `PricingCatalog` configuration object instead of hardcoded constants in `DefaultPricingRules`.
+4. **Decouple discount definitions from the optimizer (`IDiscountOptimizer`)**
+   - Express bundle offers declaratively (e.g. `BundleDiscountDefinition(DiscountType, EligibleParcelTypes, GroupSize)`) so promotions can be added or changed via configuration without altering optimization code, and benchmark/optimize solver scalability for large bulk orders.
+5. **Add a fluent `OrderPricingServiceBuilder` & `.editorconfig` / `.gitattributes`**
+   - Provide a clean builder API alongside the zero-config `new OrderPricingService()` default as configuration options grow, and add `.editorconfig`, `.gitattributes`, and CI test automation.
